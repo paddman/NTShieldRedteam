@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
@@ -16,6 +16,7 @@ from ntshield_redteam.models import (
     Base,
     CampaignRecord,
     EvidenceRecord,
+    MitreCoverageRecord,
     OperationRecord,
     TelemetryRecord,
 )
@@ -23,7 +24,12 @@ from ntshield_redteam.schemas import (
     CampaignRecordResponse,
     CampaignRequest,
     CampaignResult,
+    CleanupVerification,
     EvidenceResponse,
+    MitreCoverageResponse,
+    MitreCoverageSummary,
+    MitreTechniqueCoverage,
+    OperationRecordResponse,
     TelemetryCallbackEvent,
 )
 
@@ -42,8 +48,40 @@ def evidence_sha256(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
 
+def _evidence_response(record: EvidenceRecord) -> EvidenceResponse:
+    return EvidenceResponse(
+        evidence_id=record.evidence_id,
+        campaign_id=record.campaign_id,
+        tenant_id=record.tenant_id,
+        kind=record.kind,
+        sha256=record.sha256,
+        payload=record.payload,
+        created_at=record.created_at,
+    )
+
+
+def _operation_response(record: OperationRecord) -> OperationRecordResponse:
+    return OperationRecordResponse(
+        id=record.id,
+        campaign_id=record.campaign_id,
+        tenant_id=record.tenant_id,
+        provider=record.provider,
+        external_id=record.external_id,
+        status=record.status,
+        request_payload=record.request_payload,
+        response_payload=record.response_payload,
+        poll_count=record.poll_count,
+        cleanup_status=record.cleanup_status,
+        cleanup_detail=record.cleanup_detail,
+        report_imported_at=record.report_imported_at,
+        terminal_at=record.terminal_at,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
 class PostgresAuditStore:
-    """Append-oriented PostgreSQL store for campaigns, telemetry, evidence and audit events."""
+    """PostgreSQL store for campaigns plus append-only evidence and audit events."""
 
     def __init__(self, settings: Settings, engine: AsyncEngine | None = None) -> None:
         self.settings = settings
@@ -81,8 +119,6 @@ class PostgresAuditStore:
                     status="running",
                 )
             )
-            # Flush the parent row before appending its first audit event. The models do not expose
-            # an ORM relationship on purpose, so SQLAlchemy cannot otherwise infer dependency order.
             await session.flush()
             session.add(
                 AuditEventRecord(
@@ -143,6 +179,104 @@ class PostgresAuditStore:
                 )
             )
 
+    async def get_latest_operation(
+        self,
+        campaign_id: str,
+        tenant_id: str,
+        provider: str,
+    ) -> OperationRecordResponse | None:
+        async with self.sessions() as session:
+            statement = (
+                select(OperationRecord)
+                .where(
+                    OperationRecord.campaign_id == campaign_id,
+                    OperationRecord.tenant_id == tenant_id,
+                    OperationRecord.provider == provider,
+                )
+                .order_by(OperationRecord.id.desc())
+                .limit(1)
+            )
+            record = (await session.execute(statement)).scalar_one_or_none()
+            return _operation_response(record) if record else None
+
+    async def record_operation_poll(
+        self,
+        operation_row_id: int,
+        campaign_id: str,
+        tenant_id: str,
+        state: str,
+        snapshot: dict[str, Any],
+        poll_count: int,
+        terminal: bool,
+    ) -> None:
+        now = datetime.now(UTC)
+        async with self.sessions.begin() as session:
+            record = await session.get(OperationRecord, operation_row_id)
+            if (
+                record is None
+                or record.campaign_id != campaign_id
+                or record.tenant_id != tenant_id
+            ):
+                raise LookupError("operation not found for tenant")
+            record.status = state
+            record.poll_count += poll_count
+            record.response_payload = {
+                "create": record.response_payload.get("create", record.response_payload),
+                "latest_snapshot": snapshot,
+            }
+            record.updated_at = now
+            if terminal and record.terminal_at is None:
+                record.terminal_at = now
+            session.add(
+                AuditEventRecord(
+                    campaign_id=campaign_id,
+                    tenant_id=tenant_id,
+                    actor="system",
+                    action="caldera.operation.poll",
+                    outcome=state,
+                    detail={
+                        "operation_id": record.external_id,
+                        "poll_count": poll_count,
+                        "terminal": terminal,
+                    },
+                )
+            )
+
+    async def finalize_operation(
+        self,
+        operation_row_id: int,
+        campaign_id: str,
+        tenant_id: str,
+        *,
+        state: str,
+        cleanup: CleanupVerification,
+    ) -> None:
+        now = datetime.now(UTC)
+        async with self.sessions.begin() as session:
+            record = await session.get(OperationRecord, operation_row_id)
+            if (
+                record is None
+                or record.campaign_id != campaign_id
+                or record.tenant_id != tenant_id
+            ):
+                raise LookupError("operation not found for tenant")
+            record.status = state
+            record.cleanup_status = cleanup.status
+            record.cleanup_detail = cleanup.model_dump(mode="json")
+            record.report_imported_at = record.report_imported_at or now
+            record.terminal_at = record.terminal_at or now
+            record.updated_at = now
+            session.add(
+                AuditEventRecord(
+                    campaign_id=campaign_id,
+                    tenant_id=tenant_id,
+                    actor="system",
+                    action="caldera.operation.finalize",
+                    outcome=cleanup.status,
+                    detail={"operation_id": record.external_id, "state": state},
+                )
+            )
+
     async def record_evidence(
         self,
         campaign_id: str,
@@ -150,37 +284,57 @@ class PostgresAuditStore:
         kind: str,
         payload: dict[str, Any],
     ) -> EvidenceResponse:
-        evidence_id = f"evd_{uuid4().hex}"
-        digest = evidence_sha256(payload)
-        record = EvidenceRecord(
-            evidence_id=evidence_id,
-            campaign_id=campaign_id,
-            tenant_id=tenant_id,
-            kind=kind,
-            sha256=digest,
-            payload=payload,
+        response, _ = await self.record_evidence_once(
+            campaign_id, tenant_id, kind, payload
         )
-        async with self.sessions.begin() as session:
-            session.add(record)
-            session.add(
-                AuditEventRecord(
+        return response
+
+    async def record_evidence_once(
+        self,
+        campaign_id: str,
+        tenant_id: str,
+        kind: str,
+        payload: dict[str, Any],
+    ) -> tuple[EvidenceResponse, bool]:
+        digest = evidence_sha256(payload)
+        statement = select(EvidenceRecord).where(
+            EvidenceRecord.campaign_id == campaign_id,
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.kind == kind,
+            EvidenceRecord.sha256 == digest,
+        )
+        try:
+            async with self.sessions.begin() as session:
+                existing = (await session.execute(statement)).scalar_one_or_none()
+                if existing:
+                    return _evidence_response(existing), False
+
+                evidence_id = f"evd_{uuid4().hex}"
+                record = EvidenceRecord(
+                    evidence_id=evidence_id,
                     campaign_id=campaign_id,
                     tenant_id=tenant_id,
-                    actor="system",
-                    action="evidence.append",
-                    outcome="stored",
-                    detail={"evidence_id": evidence_id, "kind": kind, "sha256": digest},
+                    kind=kind,
+                    sha256=digest,
+                    payload=payload,
                 )
-            )
-        return EvidenceResponse(
-            evidence_id=evidence_id,
-            campaign_id=campaign_id,
-            tenant_id=tenant_id,
-            kind=kind,
-            sha256=digest,
-            payload=payload,
-            created_at=record.created_at or datetime.now(UTC),
-        )
+                session.add(record)
+                session.add(
+                    AuditEventRecord(
+                        campaign_id=campaign_id,
+                        tenant_id=tenant_id,
+                        actor="system",
+                        action="evidence.append",
+                        outcome="stored",
+                        detail={"evidence_id": evidence_id, "kind": kind, "sha256": digest},
+                    )
+                )
+                await session.flush()
+                return _evidence_response(record), True
+        except IntegrityError:
+            async with self.sessions() as session:
+                existing = (await session.execute(statement)).scalar_one()
+                return _evidence_response(existing), False
 
     async def record_telemetry(
         self,
@@ -231,7 +385,8 @@ class PostgresAuditStore:
             campaign.status = result.execution.status
             campaign.judge_score = result.judge_score
             campaign.operator_summary = result.operator_summary
-            campaign.completed_at = datetime.now(UTC)
+            if result.execution.status != "queued":
+                campaign.completed_at = datetime.now(UTC)
             session.add(
                 AuditEventRecord(
                     campaign_id=result.campaign_id,
@@ -242,6 +397,46 @@ class PostgresAuditStore:
                     detail={
                         "judge_score": result.judge_score,
                         "telemetry_delivery": result.telemetry_delivery.model_dump(mode="json"),
+                    },
+                )
+            )
+
+    async def update_campaign_lifecycle(
+        self,
+        campaign_id: str,
+        tenant_id: str,
+        *,
+        status: str,
+        cleanup_status: str | None = None,
+        mitre_coverage_percent: float | None = None,
+        final_report_imported: bool | None = None,
+        completed: bool,
+    ) -> None:
+        async with self.sessions.begin() as session:
+            campaign = await session.get(CampaignRecord, campaign_id)
+            if campaign is None or campaign.tenant_id != tenant_id:
+                raise LookupError("campaign not found for tenant")
+            campaign.status = status
+            if cleanup_status is not None:
+                campaign.cleanup_status = cleanup_status
+            if mitre_coverage_percent is not None:
+                campaign.mitre_coverage_percent = mitre_coverage_percent
+            if final_report_imported is not None:
+                campaign.final_report_imported = final_report_imported
+            if completed:
+                campaign.completed_at = campaign.completed_at or datetime.now(UTC)
+            session.add(
+                AuditEventRecord(
+                    campaign_id=campaign_id,
+                    tenant_id=tenant_id,
+                    actor="system",
+                    action="campaign.lifecycle.sync",
+                    outcome=status,
+                    detail={
+                        "cleanup_status": cleanup_status,
+                        "mitre_coverage_percent": mitre_coverage_percent,
+                        "final_report_imported": final_report_imported,
+                        "completed": completed,
                     },
                 )
             )
@@ -285,6 +480,9 @@ class PostgresAuditStore:
                 policy_allowed=record.policy_allowed,
                 judge_score=record.judge_score,
                 operator_summary=record.operator_summary,
+                cleanup_status=record.cleanup_status,
+                mitre_coverage_percent=record.mitre_coverage_percent,
+                final_report_imported=record.final_report_imported,
                 created_at=record.created_at,
                 completed_at=record.completed_at,
             )
@@ -300,15 +498,102 @@ class PostgresAuditStore:
                 .order_by(EvidenceRecord.created_at.asc())
             )
             records = (await session.execute(statement)).scalars().all()
-            return [
-                EvidenceResponse(
-                    evidence_id=record.evidence_id,
-                    campaign_id=record.campaign_id,
-                    tenant_id=record.tenant_id,
-                    kind=record.kind,
-                    sha256=record.sha256,
-                    payload=record.payload,
-                    created_at=record.created_at,
+            return [_evidence_response(record) for record in records]
+
+    async def replace_mitre_coverage(self, coverage: MitreCoverageResponse) -> None:
+        async with self.sessions.begin() as session:
+            await session.execute(
+                delete(MitreCoverageRecord).where(
+                    MitreCoverageRecord.campaign_id == coverage.campaign_id,
+                    MitreCoverageRecord.tenant_id == coverage.tenant_id,
+                )
+            )
+            for technique in coverage.techniques:
+                session.add(
+                    MitreCoverageRecord(
+                        campaign_id=coverage.campaign_id,
+                        tenant_id=coverage.tenant_id,
+                        technique_id=technique.technique_id,
+                        technique_name=technique.technique_name,
+                        tactics=technique.tactics,
+                        planned_abilities=technique.planned_abilities,
+                        executed_steps=technique.executed_steps,
+                        successful_steps=technique.successful_steps,
+                        failed_steps=technique.failed_steps,
+                        skipped_abilities=technique.skipped_abilities,
+                        status=technique.status,
+                        updated_at=coverage.generated_at,
+                    )
+                )
+            session.add(
+                AuditEventRecord(
+                    campaign_id=coverage.campaign_id,
+                    tenant_id=coverage.tenant_id,
+                    actor="system",
+                    action="mitre.coverage.replace",
+                    outcome="stored",
+                    detail=coverage.summary.model_dump(mode="json"),
+                )
+            )
+
+    async def get_mitre_coverage(
+        self, campaign_id: str, tenant_id: str
+    ) -> MitreCoverageResponse | None:
+        async with self.sessions() as session:
+            evidence_statement = (
+                select(EvidenceRecord)
+                .where(
+                    EvidenceRecord.campaign_id == campaign_id,
+                    EvidenceRecord.tenant_id == tenant_id,
+                    EvidenceRecord.kind == "mitre-coverage",
+                )
+                .order_by(EvidenceRecord.created_at.desc())
+                .limit(1)
+            )
+            evidence = (await session.execute(evidence_statement)).scalar_one_or_none()
+            if evidence is not None:
+                return MitreCoverageResponse.model_validate(evidence.payload)
+
+            statement = (
+                select(MitreCoverageRecord)
+                .where(
+                    MitreCoverageRecord.campaign_id == campaign_id,
+                    MitreCoverageRecord.tenant_id == tenant_id,
+                )
+                .order_by(MitreCoverageRecord.technique_id.asc())
+            )
+            records = (await session.execute(statement)).scalars().all()
+            if not records:
+                return None
+            techniques = [
+                MitreTechniqueCoverage(
+                    technique_id=record.technique_id,
+                    technique_name=record.technique_name,
+                    tactics=record.tactics,
+                    planned_abilities=record.planned_abilities,
+                    executed_steps=record.executed_steps,
+                    successful_steps=record.successful_steps,
+                    failed_steps=record.failed_steps,
+                    skipped_abilities=record.skipped_abilities,
+                    status=record.status,
                 )
                 for record in records
             ]
+            planned = len(techniques)
+            attempted = sum(1 for item in techniques if item.executed_steps > 0)
+            covered = sum(1 for item in techniques if item.successful_steps > 0)
+            generated_at = max(record.updated_at for record in records)
+            return MitreCoverageResponse(
+                campaign_id=campaign_id,
+                tenant_id=tenant_id,
+                generated_at=generated_at,
+                summary=MitreCoverageSummary(
+                    planned_techniques=planned,
+                    attempted_techniques=attempted,
+                    covered_techniques=covered,
+                    coverage_percent=round((covered / planned * 100) if planned else 0.0, 2),
+                    attempted_percent=round((attempted / planned * 100) if planned else 0.0, 2),
+                    unmapped_abilities=[],
+                ),
+                techniques=techniques,
+            )

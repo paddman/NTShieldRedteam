@@ -6,14 +6,19 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from pydantic import ValidationError
 
+from ntshield_redteam.caldera import CalderaError
 from ntshield_redteam.catalog import list_actions
 from ntshield_redteam.config import Settings, get_settings
+from ntshield_redteam.lifecycle import OperationLifecycleService
 from ntshield_redteam.orchestrator import RedTeamOrchestrator
 from ntshield_redteam.schemas import (
+    CalderaLifecycleResponse,
     CampaignRecordResponse,
     CampaignRequest,
     CampaignResult,
     EvidenceResponse,
+    MitreCoverageResponse,
+    OperationSyncRequest,
     TelemetryCallbackEvent,
 )
 from ntshield_redteam.storage import PostgresAuditStore
@@ -40,7 +45,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="NTShield Red Team Control Plane",
-    version="0.2.0",
+    version="0.3.0",
     description="Lab-only, deny-by-default adversary emulation control plane.",
     lifespan=lifespan,
 )
@@ -71,6 +76,7 @@ async def health(
         "llm_model": settings.llm_model,
         "database": "ok" if database_ok else "unavailable",
         "caldera_enabled": settings.caldera_enabled,
+        "caldera_poll_timeout_seconds": settings.caldera_poll_timeout_seconds,
         "telemetry_callback_enabled": bool(settings.telemetry_callback_url),
     }
 
@@ -124,6 +130,52 @@ async def get_campaign_evidence(
     if campaign is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="campaign not found")
     return await get_store(request).list_evidence(campaign_id, x_tenant_id)
+
+
+@app.post(
+    "/v1/campaigns/{campaign_id}/caldera/sync",
+    response_model=CalderaLifecycleResponse,
+    dependencies=[Depends(require_api_key)],
+)
+async def sync_caldera_campaign(
+    campaign_id: str,
+    sync_request: OperationSyncRequest,
+    request: Request,
+    x_tenant_id: TenantHeader,
+    settings: SettingsDependency,
+) -> CalderaLifecycleResponse:
+    service = OperationLifecycleService(settings, get_store(request))
+    try:
+        return await service.sync(campaign_id, x_tenant_id, sync_request)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CalderaError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"CALDERA lifecycle sync failed: {type(exc).__name__}",
+        ) from exc
+
+
+@app.get(
+    "/v1/campaigns/{campaign_id}/mitre-coverage",
+    response_model=MitreCoverageResponse,
+    dependencies=[Depends(require_api_key)],
+)
+async def get_mitre_coverage(
+    campaign_id: str,
+    request: Request,
+    x_tenant_id: TenantHeader,
+) -> MitreCoverageResponse:
+    campaign = await get_store(request).get_campaign(campaign_id, x_tenant_id)
+    if campaign is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="campaign not found")
+    coverage = await get_store(request).get_mitre_coverage(campaign_id, x_tenant_id)
+    if coverage is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="MITRE coverage has not been generated",
+        )
+    return coverage
 
 
 @app.post("/v1/telemetry/callback", status_code=status.HTTP_202_ACCEPTED)

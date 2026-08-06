@@ -86,6 +86,9 @@ class CampaignRecordResponse(BaseModel):
     policy_allowed: bool | None = None
     judge_score: int | None = None
     operator_summary: str | None = None
+    cleanup_status: str | None = None
+    mitre_coverage_percent: float | None = None
+    final_report_imported: bool = False
     created_at: datetime
     completed_at: datetime | None = None
 
@@ -98,3 +101,80 @@ class EvidenceResponse(BaseModel):
     sha256: str
     payload: dict[str, Any]
     created_at: datetime
+
+
+class OperationRecordResponse(BaseModel):
+    id: int
+    campaign_id: str
+    tenant_id: str
+    provider: str
+    external_id: str | None = None
+    status: str
+    request_payload: dict[str, Any]
+    response_payload: dict[str, Any]
+    poll_count: int = 0
+    cleanup_status: str | None = None
+    cleanup_detail: dict[str, Any] = Field(default_factory=dict)
+    report_imported_at: datetime | None = None
+    terminal_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class OperationSyncRequest(BaseModel):
+    wait_for_terminal: bool = False
+    timeout_seconds: int | None = Field(default=None, ge=1, le=600)
+
+
+class CleanupVerification(BaseModel):
+    status: Literal["pending", "passed", "failed", "not_required"]
+    operation_state: str
+    total_cleanup_links: int = 0
+    finished_cleanup_links: int = 0
+    successful_cleanup_links: int = 0
+    failed_link_ids: list[str] = Field(default_factory=list)
+    pending_link_ids: list[str] = Field(default_factory=list)
+    reason: str
+
+
+class MitreTechniqueCoverage(BaseModel):
+    technique_id: str
+    technique_name: str
+    tactics: list[str] = Field(default_factory=list)
+    planned_abilities: int = 0
+    executed_steps: int = 0
+    successful_steps: int = 0
+    failed_steps: int = 0
+    skipped_abilities: int = 0
+    status: Literal["covered", "attempted", "skipped", "not_run"]
+
+
+class MitreCoverageSummary(BaseModel):
+    planned_techniques: int = 0
+    attempted_techniques: int = 0
+    covered_techniques: int = 0
+    coverage_percent: float = 0.0
+    attempted_percent: float = 0.0
+    unmapped_abilities: list[str] = Field(default_factory=list)
+
+
+class MitreCoverageResponse(BaseModel):
+    campaign_id: str
+    tenant_id: str
+    generated_at: datetime
+    summary: MitreCoverageSummary
+    techniques: list[MitreTechniqueCoverage] = Field(default_factory=list)
+
+
+class CalderaLifecycleResponse(BaseModel):
+    campaign_id: str
+    tenant_id: str
+    operation_id: str
+    operation_state: str
+    terminal: bool
+    timed_out: bool = False
+    poll_count: int = 0
+    final_report_imported: bool = False
+    report_evidence_id: str | None = None
+    cleanup: CleanupVerification
+    mitre_coverage: MitreCoverageResponse | None = None
