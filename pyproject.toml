@@ -1,0 +1,29 @@
+[project]
+name = "ntshield-redteam"
+version = "0.1.0"
+description = "Controlled AI-assisted adversary emulation for authorized NTShield labs"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.116,<1",
+  "uvicorn[standard]>=0.35,<1",
+  "pydantic-settings>=2.10,<3",
+  "openai>=1.99,<2",
+  "langgraph>=0.6,<1",
+  "httpx>=0.28,<1",
+  "pyyaml>=6.0,<7",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.4,<9",
+  "pytest-asyncio>=1.1,<2",
+  "ruff>=0.12,<1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100

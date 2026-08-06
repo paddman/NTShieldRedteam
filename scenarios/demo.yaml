@@ -1,0 +1,23 @@
+version: 1
+campaign: ntshield-demo
+safety:
+  lab_only: true
+  public_targets: deny
+  arbitrary_shell: deny
+  approval_required_for: [medium, high]
+scenarios:
+  - id: auth-failure-sim
+    mitre: T1110
+    expected: [authentication-log, alert]
+  - id: suspicious-process-sim
+    mitre: T1059
+    expected: [process-telemetry, endpoint-alert, incident]
+  - id: privilege-change-sim
+    mitre: T1098
+    expected: [identity-event, alert, incident]
+  - id: web-waf-probe
+    mitre: T1190
+    expected: [waf-log, web-log, alert]
+  - id: prompt-injection-sim
+    framework: OWASP-LLM
+    expected: [prompt-log, policy-denial, ai-security-alert]
