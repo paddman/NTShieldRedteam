@@ -45,6 +45,19 @@ ACTION_CATALOG: dict[str, dict[str, Any]] = {
         "event_type": "prompt_injection_attempt",
         "expected_telemetry": ["ai-prompt-log", "tool-policy-denial", "ai-security-alert"],
     },
+    "caldera-discovery-emulation": {
+        "title": "CALDERA allowlisted discovery adversary emulation",
+        "executor": "caldera_operation",
+        "risk": "medium",
+        "requires_approval": True,
+        "caldera_profile_key": "discovery",
+        "expected_telemetry": [
+            "caldera-operation",
+            "endpoint-telemetry",
+            "ntshield-alert",
+            "incident-correlation",
+        ],
+    },
 }
 
 

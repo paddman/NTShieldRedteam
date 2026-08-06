@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Any
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,6 +26,26 @@ class Settings(BaseSettings):
     llm_model: str = "ntshield-red-director"
     llm_enabled: bool = True
     http_timeout_seconds: float = 5.0
+
+    database_url: str = (
+        "postgresql+asyncpg://ntshield_redteam:change-me@postgres:5432/ntshield_redteam"
+    )
+    database_auto_create: bool = True
+    database_echo: bool = False
+
+    caldera_enabled: bool = False
+    caldera_base_url: str = "http://caldera:8888/api/v2"
+    caldera_api_key: str = "change-me"
+    caldera_allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["caldera", "localhost", "127.0.0.1"]
+    )
+    caldera_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    telemetry_callback_url: str | None = None
+    telemetry_hmac_secret: str = "change-me-telemetry"
+    telemetry_allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["ntshield", "localhost", "127.0.0.1"]
+    )
 
 
 @lru_cache

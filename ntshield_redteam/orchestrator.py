@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
+from ntshield_redteam.caldera import CalderaClient
 from ntshield_redteam.catalog import get_action
 from ntshield_redteam.config import Settings
 from ntshield_redteam.executor import SafeExecutor
@@ -18,6 +19,8 @@ from ntshield_redteam.schemas import (
     PolicyDecision,
     Risk,
 )
+from ntshield_redteam.storage import PostgresAuditStore
+from ntshield_redteam.telemetry import NTShieldTelemetryClient
 
 
 class CampaignState(TypedDict, total=False):
@@ -31,9 +34,13 @@ class CampaignState(TypedDict, total=False):
 
 
 class RedTeamOrchestrator:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, store: PostgresAuditStore) -> None:
+        self.settings = settings
+        self.store = store
         self.policy_engine = PolicyEngine(settings)
-        self.executor = SafeExecutor(settings)
+        self.caldera = CalderaClient(settings)
+        self.executor = SafeExecutor(settings, self.caldera)
+        self.telemetry = NTShieldTelemetryClient(settings)
         self.director = RedDirectorLLM(settings)
         self.graph = self._build_graph()
 
@@ -60,18 +67,68 @@ class RedTeamOrchestrator:
         return graph.compile()
 
     async def run(self, request: CampaignRequest) -> CampaignResult:
-        state = await self.graph.ainvoke(
-            {"request": request, "campaign_id": f"cmp_{uuid4().hex[:12]}"}
-        )
-        return CampaignResult(
-            campaign_id=state["campaign_id"],
-            tenant_id=request.tenant_id,
-            scenario_id=request.scenario_id,
-            policy=state["policy"],
-            execution=state["execution"],
-            judge_score=state["judge_score"],
-            operator_summary=state["operator_summary"],
-        )
+        campaign_id = f"cmp_{uuid4().hex[:12]}"
+        await self.store.create_campaign(campaign_id, request)
+        try:
+            state = await self.graph.ainvoke(
+                {"request": request, "campaign_id": campaign_id}
+            )
+            await self.store.record_policy(
+                campaign_id=campaign_id,
+                tenant_id=request.tenant_id,
+                actor=request.requested_by,
+                allowed=state["policy"].allowed,
+                reason=state["policy"].reason,
+            )
+
+            execution = state["execution"]
+            provider = str(execution.evidence.get("provider", "safe-catalog"))
+            await self.store.record_operation(
+                campaign_id=campaign_id,
+                tenant_id=request.tenant_id,
+                provider=provider,
+                status=execution.status,
+                external_id=execution.evidence.get("operation_id"),
+                request_payload=state["action"].parameters,
+                response_payload=execution.evidence,
+            )
+            await self.store.record_evidence(
+                campaign_id=campaign_id,
+                tenant_id=request.tenant_id,
+                kind="execution-result",
+                payload=execution.model_dump(mode="json"),
+            )
+
+            telemetry_event, telemetry_delivery = await self.telemetry.publish_execution(
+                campaign_id=campaign_id,
+                request=request,
+                result=execution,
+            )
+            await self.store.record_telemetry(
+                telemetry_event,
+                delivery_status=telemetry_delivery.status,
+            )
+
+            result = CampaignResult(
+                campaign_id=campaign_id,
+                tenant_id=request.tenant_id,
+                scenario_id=request.scenario_id,
+                policy=state["policy"],
+                execution=execution,
+                judge_score=state["judge_score"],
+                operator_summary=state["operator_summary"],
+                telemetry_delivery=telemetry_delivery,
+            )
+            await self.store.complete_campaign(result)
+            return result
+        except Exception as exc:
+            await self.store.fail_campaign(
+                campaign_id=campaign_id,
+                tenant_id=request.tenant_id,
+                actor=request.requested_by,
+                error_type=type(exc).__name__,
+            )
+            raise
 
     async def _plan(self, state: CampaignState) -> dict:
         request = state["request"]
@@ -111,14 +168,24 @@ class RedTeamOrchestrator:
         }
 
     async def _execute(self, state: CampaignState) -> dict:
+        request = state["request"]
         return {
             "execution": await self.executor.run(
-                state["action"], state["request"].dry_run
+                state["action"],
+                request.dry_run,
+                state["campaign_id"],
+                request.tenant_id,
             )
         }
 
     async def _judge(self, state: CampaignState) -> dict:
-        status_scores = {"blocked": 0, "failed": 20, "simulated": 70, "executed": 90}
+        status_scores = {
+            "blocked": 0,
+            "failed": 20,
+            "simulated": 70,
+            "queued": 80,
+            "executed": 90,
+        }
         score = status_scores[state["execution"].status]
         if state["policy"].allowed:
             score += 10
