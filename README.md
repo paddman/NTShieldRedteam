@@ -19,17 +19,16 @@ The project demonstrates Red-vs-Blue workflows without giving an LLM arbitrary s
 **OpenClaw is an operator gateway, not the security boundary.** The API owns scope validation,
 approvals, execution, tenant checks, audit, evidence hashing and the kill switch.
 
-## PR 2 capabilities
+## PR 3 capabilities
 
-- CALDERA v2 operation adapter with private-host allowlist.
-- CALDERA profiles configured by the operator; callers and LLMs cannot supply adversary IDs.
-- PostgreSQL campaign, operation, telemetry, audit and evidence records.
-- Canonical SHA-256 evidence hashing.
-- Append-only PostgreSQL triggers for evidence and audit events.
-- HMAC-SHA256 outbound events to NTShield.
-- Idempotent inbound NTShield detection callback.
-- Tenant/campaign validation on reads and callbacks.
-- Campaign and evidence retrieval APIs.
+- Bounded CALDERA operation polling with one-shot or wait-for-terminal modes.
+- `cleanup` treated as an in-progress state; terminal import starts at `finished` or `out_of_time`.
+- Idempotent final report import with command, output, username and fact-value redaction.
+- Cleanup verification from CALDERA operation links.
+- MITRE technique coverage split into planned, attempted, covered, failed and skipped results.
+- PostgreSQL lifecycle fields and per-technique coverage records.
+- Immutable SHA-256 evidence snapshots for operation state, final report, cleanup and coverage.
+- Tenant-scoped lifecycle and MITRE coverage APIs.
 
 ## Included scenarios
 
@@ -53,11 +52,13 @@ docker compose up -d
 curl http://127.0.0.1:8080/health
 ```
 
-For a persistent database, apply the SQL migration and disable automatic schema creation:
+For a persistent database, apply migrations in order and disable automatic schema creation:
 
 ```bash
 psql "$NTSHIELD_DATABASE_DSN" -v ON_ERROR_STOP=1 \
   -f migrations/0002_caldera_telemetry_audit.sql
+psql "$NTSHIELD_DATABASE_DSN" -v ON_ERROR_STOP=1 \
+  -f migrations/0003_caldera_lifecycle_mitre_coverage.sql
 ```
 
 ## Run a safe campaign
@@ -96,12 +97,40 @@ curl -s http://127.0.0.1:8080/v1/campaigns/cmp_xxx/evidence \
   -H "X-Tenant-ID: demo-tenant"
 ```
 
-## CALDERA
+## CALDERA lifecycle sync
 
-CALDERA runs separately on an isolated lab VM or network. Configure only approved discovery profiles,
-then enable the adapter. Do not put a CALDERA API key into OpenClaw.
+Poll once:
 
-See [docs/CALDERA.md](docs/CALDERA.md).
+```bash
+curl -s -X POST http://127.0.0.1:8080/v1/campaigns/cmp_xxx/caldera/sync \
+  -H "X-API-Key: change-me" \
+  -H "X-Tenant-ID: demo-tenant" \
+  -H "Content-Type: application/json" \
+  -d '{"wait_for_terminal":false}'
+```
+
+Wait within the configured bound, import the final report, verify cleanup and calculate coverage:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/v1/campaigns/cmp_xxx/caldera/sync \
+  -H "X-API-Key: change-me" \
+  -H "X-Tenant-ID: demo-tenant" \
+  -H "Content-Type: application/json" \
+  -d '{"wait_for_terminal":true,"timeout_seconds":120}'
+```
+
+Retrieve coverage:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/campaigns/cmp_xxx/mitre-coverage \
+  -H "X-API-Key: change-me" \
+  -H "X-Tenant-ID: demo-tenant"
+```
+
+CALDERA runs separately on an isolated lab VM or network. Configure only approved profiles and never
+put a CALDERA API key into OpenClaw.
+
+See [docs/CALDERA.md](docs/CALDERA.md) and [docs/LIFECYCLE.md](docs/LIFECYCLE.md).
 
 ## NTShield telemetry loop
 
@@ -119,7 +148,8 @@ pip install --pre vllm --extra-index-url https://wheels.vllm.ai/nightly
 ./deploy/vllm-a100.sh
 ```
 
-The default context is capped at 32k to leave VRAM for KV cache and concurrent requests. A huge model
+The default context is capped at 32k to leave VRAM for KV cache and concurrent
+requests. A huge model
 context value is a capability, not a legal obligation to consume every byte of memory.
 
 ## Development
