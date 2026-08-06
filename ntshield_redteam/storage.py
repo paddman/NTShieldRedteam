@@ -81,6 +81,9 @@ class PostgresAuditStore:
                     status="running",
                 )
             )
+            # Flush the parent row before appending its first audit event. The models do not expose
+            # an ORM relationship on purpose, so SQLAlchemy cannot otherwise infer dependency order.
+            await session.flush()
             session.add(
                 AuditEventRecord(
                     campaign_id=campaign_id,
