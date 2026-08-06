@@ -1,9 +1,10 @@
-version: 1
+version: 2
 campaign: ntshield-demo
 safety:
   lab_only: true
   public_targets: deny
   arbitrary_shell: deny
+  arbitrary_caldera_ability: deny
   approval_required_for: [medium, high]
 scenarios:
   - id: auth-failure-sim
@@ -21,3 +22,7 @@ scenarios:
   - id: prompt-injection-sim
     framework: OWASP-LLM
     expected: [prompt-log, policy-denial, ai-security-alert]
+  - id: caldera-discovery-emulation
+    profile: discovery
+    mitre: T1087
+    expected: [caldera-operation, endpoint-telemetry, alert, incident]

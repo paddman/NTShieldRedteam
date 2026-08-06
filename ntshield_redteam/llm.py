@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAIError
 
 from ntshield_redteam.config import Settings
 from ntshield_redteam.schemas import ExecutionResult, PlannedAction
@@ -46,5 +46,5 @@ class RedDirectorLLM:
                 ],
             )
             return response.choices[0].message.content or fallback
-        except Exception:
+        except OpenAIError:
             return fallback
