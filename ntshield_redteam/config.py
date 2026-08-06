@@ -40,6 +40,9 @@ class Settings(BaseSettings):
         default_factory=lambda: ["caldera", "localhost", "127.0.0.1"]
     )
     caldera_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    caldera_poll_interval_seconds: float = Field(default=2.0, ge=0.1, le=30.0)
+    caldera_poll_timeout_seconds: int = Field(default=120, ge=1, le=600)
+    caldera_poll_max_timeout_seconds: int = Field(default=300, ge=1, le=600)
 
     telemetry_callback_url: str | None = None
     telemetry_hmac_secret: str = "change-me-telemetry"
