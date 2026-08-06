@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from ntshield_redteam.caldera import CALDERA_TERMINAL_STATES, CalderaClient, CalderaError
 from ntshield_redteam.config import Settings
@@ -325,7 +326,7 @@ async def build_mitre_coverage(
         if not raw_timestamp:
             continue
         try:
-            generated_at = datetime.fromisoformat(str(raw_timestamp).replace("Z", "+00:00"))
+            generated_at = datetime.fromisoformat(str(raw_timestamp))
             break
         except ValueError:
             continue
