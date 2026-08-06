@@ -19,7 +19,6 @@ from ntshield_redteam.schemas import (
 from ntshield_redteam.storage import PostgresAuditStore
 from ntshield_redteam.telemetry import verify_signature
 
-
 SettingsDependency = Annotated[Settings, Depends(get_settings)]
 APIKeyHeader = Annotated[str, Header()]
 TenantHeader = Annotated[str, Header(alias="X-Tenant-ID")]
