@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from pydantic import ValidationError
@@ -17,6 +18,12 @@ from ntshield_redteam.schemas import (
 )
 from ntshield_redteam.storage import PostgresAuditStore
 from ntshield_redteam.telemetry import verify_signature
+
+
+SettingsDependency = Annotated[Settings, Depends(get_settings)]
+APIKeyHeader = Annotated[str, Header()]
+TenantHeader = Annotated[str, Header(alias="X-Tenant-ID")]
+SignatureHeader = Annotated[str, Header(alias="X-NTShield-Signature")]
 
 
 @asynccontextmanager
@@ -41,7 +48,7 @@ app = FastAPI(
 
 
 def require_api_key(
-    x_api_key: str = Header(default=""), settings: Settings = Depends(get_settings)
+    settings: SettingsDependency, x_api_key: APIKeyHeader = ""
 ) -> None:
     if x_api_key != settings.api_key:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid API key")
@@ -54,7 +61,7 @@ def get_store(request: Request) -> PostgresAuditStore:
 @app.get("/health")
 async def health(
     request: Request,
-    settings: Settings = Depends(get_settings),
+    settings: SettingsDependency,
 ) -> dict:
     store = get_store(request)
     database_ok = await store.ping()
@@ -82,7 +89,7 @@ async def scenarios() -> list[dict]:
 async def run_campaign(
     request: CampaignRequest,
     http_request: Request,
-    settings: Settings = Depends(get_settings),
+    settings: SettingsDependency,
 ) -> CampaignResult:
     orchestrator = RedTeamOrchestrator(settings, get_store(http_request))
     return await orchestrator.run(request)
@@ -96,7 +103,7 @@ async def run_campaign(
 async def get_campaign(
     campaign_id: str,
     request: Request,
-    x_tenant_id: str = Header(alias="X-Tenant-ID"),
+    x_tenant_id: TenantHeader,
 ) -> CampaignRecordResponse:
     campaign = await get_store(request).get_campaign(campaign_id, x_tenant_id)
     if campaign is None:
@@ -112,7 +119,7 @@ async def get_campaign(
 async def get_campaign_evidence(
     campaign_id: str,
     request: Request,
-    x_tenant_id: str = Header(alias="X-Tenant-ID"),
+    x_tenant_id: TenantHeader,
 ) -> list[EvidenceResponse]:
     campaign = await get_store(request).get_campaign(campaign_id, x_tenant_id)
     if campaign is None:
@@ -124,8 +131,8 @@ async def get_campaign_evidence(
 async def telemetry_callback(
     request: Request,
     response: Response,
-    x_ntshield_signature: str = Header(default="", alias="X-NTShield-Signature"),
-    settings: Settings = Depends(get_settings),
+    settings: SettingsDependency,
+    x_ntshield_signature: SignatureHeader = "",
 ) -> dict:
     raw_body = await request.body()
     if not verify_signature(raw_body, x_ntshield_signature, settings.telemetry_hmac_secret):
