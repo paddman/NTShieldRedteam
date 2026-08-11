@@ -1,30 +1,28 @@
 services:
   api:
-    image: python:3.12-slim
-    working_dir: /app
-    command: >-
-      sh -lc "pip install --no-cache-dir -e . &&
-      uvicorn ntshield_redteam.main:app --host 0.0.0.0 --port 8080"
+    build:
+      context: .
+    image: ntshield-redteam:0.2.0
     env_file: .env
     volumes:
-      - .:/app
+      - scan-data:/data
     ports:
       - "8080:8080"
     networks:
       - control
       - lab
-    depends_on:
-      vllm:
-        condition: service_started
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=128m,mode=1777
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    pids_limit: 256
+    restart: unless-stopped
 
   vllm:
+    profiles: ["ai"]
     image: vllm/vllm-openai:latest
     command: >-
       --model Qwen/Qwen3.5-27B
@@ -52,12 +50,14 @@ services:
               capabilities: [gpu]
     networks:
       - control
+    restart: unless-stopped
 
 networks:
   control:
     internal: true
   lab:
-    internal: true
+    driver: bridge
 
 volumes:
   hf-cache:
+  scan-data:

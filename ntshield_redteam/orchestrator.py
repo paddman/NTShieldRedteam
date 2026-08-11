@@ -3,7 +3,10 @@ from __future__ import annotations
 from typing import TypedDict
 from uuid import uuid4
 
-from langgraph.graph import END, START, StateGraph
+try:
+    from langgraph.graph import END, START, StateGraph
+except ImportError:  # deterministic fallback keeps the control plane usable without AI workflow extras
+    END = START = StateGraph = None
 
 from ntshield_redteam.catalog import get_action
 from ntshield_redteam.config import Settings
@@ -35,9 +38,11 @@ class RedTeamOrchestrator:
         self.policy_engine = PolicyEngine(settings)
         self.executor = SafeExecutor(settings)
         self.director = RedDirectorLLM(settings)
-        self.graph = self._build_graph()
+        self.graph = self._build_graph() if StateGraph is not None else None
 
     def _build_graph(self):
+        if StateGraph is None:
+            return None
         graph = StateGraph(CampaignState)
         graph.add_node("plan", self._plan)
         graph.add_node("policy", self._policy)
@@ -60,9 +65,22 @@ class RedTeamOrchestrator:
         return graph.compile()
 
     async def run(self, request: CampaignRequest) -> CampaignResult:
-        state = await self.graph.ainvoke(
-            {"request": request, "campaign_id": f"cmp_{uuid4().hex[:12]}"}
-        )
+        initial: CampaignState = {
+            "request": request,
+            "campaign_id": f"cmp_{uuid4().hex[:12]}",
+        }
+        if self.graph is not None:
+            state = await self.graph.ainvoke(initial)
+        else:
+            state = dict(initial)
+            state.update(await self._plan(state))
+            state.update(await self._policy(state))
+            if state["policy"].allowed:
+                state.update(await self._execute(state))
+            else:
+                state.update(await self._blocked(state))
+            state.update(await self._judge(state))
+            state.update(await self._summarize(state))
         return CampaignResult(
             campaign_id=state["campaign_id"],
             tenant_id=request.tenant_id,
@@ -96,7 +114,11 @@ class RedTeamOrchestrator:
 
     async def _policy(self, state: CampaignState) -> dict:
         request = state["request"]
-        decision = self.policy_engine.evaluate(state["action"], request.approval_code)
+        decision = self.policy_engine.evaluate(
+            state["action"],
+            request.approval_code,
+            dry_run=request.dry_run,
+        )
         return {"policy": decision}
 
     async def _blocked(self, state: CampaignState) -> dict:
