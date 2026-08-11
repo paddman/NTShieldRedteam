@@ -19,6 +19,7 @@ def settings(**overrides) -> Settings:
         "allowed_cidrs": ["10.77.0.0/16"],
         "approval_secret": "secret",
         "llm_enabled": False,
+        "scan_audit_enabled": False,
     }
     defaults.update(overrides)
     return Settings(**defaults)

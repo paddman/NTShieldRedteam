@@ -1,0 +1,60 @@
+version: 1
+kind: ntshield-redteam-scan-profiles
+safety:
+  environment: lab
+  public_targets: deny
+  target_scope: exact-cidr-allowlist
+  live_authorization: required
+  arbitrary_shell: deny
+  exploit_payloads: deny
+  credential_attacks: deny
+profiles:
+  - level: 0
+    id: passive
+    ports: 0
+    modules: [scope_validation]
+  - level: 1
+    id: quick
+    ports: 46
+    modules: [scope_validation, tcp_connect, exposure_analysis]
+  - level: 2
+    id: standard
+    ports: 1057
+    modules:
+      - scope_validation
+      - tcp_connect
+      - exposure_analysis
+      - service_banner
+      - http_headers
+      - tls_inspection
+  - level: 3
+    id: deep
+    ports: 10004
+    approval_required: true
+    authorization_ref_required: true
+    modules:
+      - scope_validation
+      - tcp_connect
+      - exposure_analysis
+      - service_banner
+      - http_headers
+      - tls_inspection
+      - http_methods
+      - web_paths
+      - reverse_dns
+  - level: 4
+    id: exhaustive
+    ports: 65535
+    approval_required: true
+    authorization_ref_required: true
+    feature_flag: NTSHIELD_SCAN_ENABLE_EXHAUSTIVE
+    modules:
+      - scope_validation
+      - tcp_connect
+      - exposure_analysis
+      - service_banner
+      - http_headers
+      - tls_inspection
+      - http_methods
+      - web_paths
+      - reverse_dns
