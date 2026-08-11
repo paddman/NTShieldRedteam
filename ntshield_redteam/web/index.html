@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>NTShield Red Team Console</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">NT</div>
+        <div>
+          <strong>NTShield</strong>
+          <span>Red Team Control Plane</span>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="ส่วนงาน">
+        <button class="nav-item active" data-scroll="scan-workspace">Scan Workspace</button>
+        <button class="nav-item" data-scroll="result-panel">Evidence</button>
+        <button class="nav-item" data-action="history">Scan History</button>
+        <button class="nav-item" data-action="audit">Audit Integrity</button>
+      </nav>
+
+      <div class="boundary-card">
+        <span class="eyebrow">SAFETY BOUNDARY</span>
+        <dl>
+          <div><dt>Public targets</dt><dd>DENY</dd></div>
+          <div><dt>Arbitrary shell</dt><dd>DENY</dd></div>
+          <div><dt>Redirect follow</dt><dd>DENY</dd></div>
+          <div><dt>Credential submit</dt><dd>DENY</dd></div>
+        </dl>
+      </div>
+
+      <div class="sidebar-footer">
+        <span id="connectionDot" class="status-dot"></span>
+        <span id="connectionText">ยังไม่ได้เชื่อมต่อ</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <span class="eyebrow">AUTHORIZED LAB OPERATIONS</span>
+          <h1>Red Team Scan Console</h1>
+        </div>
+        <div class="topbar-actions">
+          <span id="killSwitchBadge" class="badge neutral">Kill switch: unknown</span>
+          <span id="environmentBadge" class="badge neutral">Environment: unknown</span>
+        </div>
+      </header>
+
+      <section class="notice" role="note">
+        <strong>ขอบเขตใช้งาน:</strong>
+        ระบบรับเฉพาะ IP ภายใน CIDR ที่กำหนดและสภาพแวดล้อม <code>lab</code> เท่านั้น.
+        Level 3 ขึ้นไปต้องมี approval; Level 4–5 ต้องมีเลขอ้างอิงการอนุมัติ.
+      </section>
+
+      <section class="panel" id="connection-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">CONTROL PLANE</span>
+            <h2>เชื่อมต่อและระบุขอบเขตงาน</h2>
+          </div>
+          <button id="connectButton" class="button secondary">ตรวจสอบการเชื่อมต่อ</button>
+        </div>
+
+        <div class="form-grid four">
+          <label>
+            <span>API key</span>
+            <input id="apiKey" type="password" autocomplete="off" placeholder="X-API-Key">
+          </label>
+          <label>
+            <span>Tenant ID</span>
+            <input id="tenantId" value="demo-tenant" maxlength="64">
+          </label>
+          <label>
+            <span>Operator ID</span>
+            <input id="operatorId" value="redteam-operator" maxlength="80">
+          </label>
+          <label>
+            <span>Target IP</span>
+            <input id="targetIp" value="10.77.10.20" inputmode="decimal">
+          </label>
+        </div>
+
+        <div class="form-grid three compact-top">
+          <label>
+            <span>Authorization / Change reference</span>
+            <input id="authorizationRef" placeholder="CHG-2026-00123" maxlength="120">
+          </label>
+          <label>
+            <span>Purpose</span>
+            <input id="purpose" placeholder="Quarterly security validation" maxlength="240">
+          </label>
+          <label>
+            <span>Custom ports (optional)</span>
+            <input id="customPorts" placeholder="22,80,443,8000-8010">
+          </label>
+        </div>
+      </section>
+
+      <section class="panel" id="scan-workspace">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">SCAN INTENSITY</span>
+            <h2>เลือกระดับการสแกน</h2>
+          </div>
+          <span id="profileStatus" class="muted">ใส่ API key แล้วกดเชื่อมต่อ</span>
+        </div>
+
+        <div id="profileGrid" class="profile-grid" aria-live="polite">
+          <div class="profile-placeholder">Scan profiles จะปรากฏหลังเชื่อมต่อ API</div>
+        </div>
+
+        <div class="execution-grid">
+          <label class="toggle-card">
+            <span>
+              <strong>Dry run / Plan only</strong>
+              <small>ไม่เชื่อมต่อ target และไม่ใช้ approval code</small>
+            </span>
+            <input id="dryRun" type="checkbox" checked>
+          </label>
+
+          <label>
+            <span>Approval code</span>
+            <input id="approvalCode" type="password" autocomplete="off" placeholder="ใช้เมื่อ Level 3–5 ทำงานจริง">
+          </label>
+
+          <label class="toggle-card danger-toggle">
+            <span>
+              <strong>Level 5 acknowledgement</strong>
+              <small>ยืนยันว่าเป็น full scan ใน lab ที่ได้รับอนุญาต</small>
+            </span>
+            <input id="level5Ack" type="checkbox">
+          </label>
+        </div>
+
+        <div class="action-row">
+          <button id="previewButton" class="button secondary">Preview policy &amp; budget</button>
+          <button id="runButton" class="button primary">Run bounded scan</button>
+          <button id="loadHistoryButton" class="button ghost">Load history</button>
+          <span id="operationStatus" class="operation-status">พร้อมทำงาน</span>
+        </div>
+      </section>
+
+      <section class="panel hidden" id="result-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">SCAN EVIDENCE</span>
+            <h2 id="resultTitle">ผลการตรวจ</h2>
+          </div>
+          <button id="exportButton" class="button ghost">Export JSON</button>
+        </div>
+
+        <div id="policyBanner" class="policy-banner"></div>
+
+        <div class="metric-grid">
+          <article class="metric"><span>Risk score</span><strong id="riskScore">0</strong><small>/100</small></article>
+          <article class="metric"><span>Ports scanned</span><strong id="portsScanned">0</strong></article>
+          <article class="metric"><span>Open ports</span><strong id="openPortCount">0</strong></article>
+          <article class="metric"><span>Findings</span><strong id="findingCount">0</strong></article>
+          <article class="metric"><span>Duration</span><strong id="duration">0</strong><small>ms</small></article>
+        </div>
+
+        <div class="result-section">
+          <h3>AI / Operator summary</h3>
+          <p id="operatorSummary" class="summary-text"></p>
+        </div>
+
+        <div class="result-section">
+          <h3>Open ports</h3>
+          <div id="openPorts" class="chip-list"></div>
+        </div>
+
+        <div class="result-section">
+          <div class="section-heading">
+            <h3>Findings</h3>
+            <span id="severitySummary" class="muted"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Severity</th>
+                  <th>Finding</th>
+                  <th>Port</th>
+                  <th>Confidence</th>
+                  <th>Remediation</th>
+                </tr>
+              </thead>
+              <tbody id="findingsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <details class="raw-details">
+          <summary>Raw signed result</summary>
+          <pre id="rawResult"></pre>
+        </details>
+      </section>
+
+      <section class="panel hidden" id="history-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">LOCAL RESULT STORE</span>
+            <h2>Scan history</h2>
+          </div>
+          <button id="refreshHistoryButton" class="button ghost">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Scan ID</th>
+                <th>Target</th>
+                <th>Level</th>
+                <th>Status</th>
+                <th>Risk</th>
+                <th>Open</th>
+                <th>Findings</th>
+                <th>Completed</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>

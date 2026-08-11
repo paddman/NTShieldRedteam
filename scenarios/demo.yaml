@@ -1,10 +1,35 @@
-version: 1
+version: 2
 campaign: ntshield-demo
 safety:
   lab_only: true
   public_targets: deny
   arbitrary_shell: deny
+  credentials: deny
+  redirects: deny
   approval_required_for: [medium, high]
+scan_profiles:
+  - level: 1
+    id: level-1-quick
+    scope: common-ports
+  - level: 2
+    id: level-2-standard
+    scope: tcp-1-256-plus-high-value
+  - level: 3
+    id: level-3-deep
+    scope: tcp-1-1024-plus-high-value
+    approval: required
+  - level: 4
+    id: level-4-validation
+    scope: tcp-1-10000-plus-safe-validation
+    approval: required
+    authorization_ref: required
+  - level: 5
+    id: level-5-full-surface
+    scope: tcp-1-65535
+    enabled_by_default: false
+    approval: required
+    authorization_ref: required
+    acknowledgement: AUTHORIZED_LAB_FULL_SCAN
 scenarios:
   - id: auth-failure-sim
     mitre: T1110
@@ -21,3 +46,24 @@ scenarios:
   - id: prompt-injection-sim
     framework: OWASP-LLM
     expected: [prompt-log, policy-denial, ai-security-alert]
+  - id: lateral-movement-alert-sim
+    mitre: T1021
+    expected: [remote-logon, east-west-flow, incident]
+  - id: ransomware-behavior-sim
+    mitre: T1486
+    expected: [file-activity, endpoint-alert, incident]
+  - id: data-exfiltration-alert-sim
+    mitre: T1041
+    expected: [network-flow, dlp-alert, incident]
+  - id: cloud-iam-anomaly-sim
+    mitre: T1098
+    expected: [cloud-audit, identity-alert, incident]
+  - id: api-abuse-sim
+    framework: OWASP-API
+    expected: [api-access, rate-limit, api-security-alert]
+  - id: dns-tunneling-alert-sim
+    mitre: T1071.004
+    expected: [dns-log, behavioral-alert, incident]
+  - id: canary-token-access-sim
+    framework: MITRE-D3FEND
+    expected: [canary-event, high-confidence-alert, incident]
