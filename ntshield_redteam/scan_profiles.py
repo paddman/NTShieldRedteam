@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 from ntshield_redteam.schemas import Risk, ScanLevel, ScanProfileInfo
-
 
 HIGH_VALUE_PORTS: tuple[int, ...] = (
     443,

@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+from contextlib import suppress
 
 import httpx
 
-from ntshield_redteam.findings import GREETING_PORTS, HTTP_PORTS, TLS_PORTS, infer_service
+from ntshield_redteam.findings_core import infer_service
+from ntshield_redteam.findings_data import GREETING_PORTS, HTTP_PORTS, TLS_PORTS
 from ntshield_redteam.scan_profiles import ScanProfile
 from ntshield_redteam.scanner_types import RequestBudget
 from ntshield_redteam.scanner_utils import _sanitize_text
@@ -212,7 +214,5 @@ class EnrichmentMixin:
         finally:
             if writer is not None:
                 writer.close()
-                try:
+                with suppress(Exception):
                     await writer.wait_closed()
-                except Exception:
-                    pass

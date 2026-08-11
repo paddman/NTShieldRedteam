@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import socket
 import ssl
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -73,7 +74,5 @@ class TLSProbeMixin:
         finally:
             if writer is not None:
                 writer.close()
-                try:
+                with suppress(Exception):
                     await writer.wait_closed()
-                except Exception:
-                    pass

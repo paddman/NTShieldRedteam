@@ -1,16 +1,9 @@
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
-from ntshield_redteam.findings_core import infer_service, make_finding
-from ntshield_redteam.findings_data import (
-    EXPOSURE_RULES,
-    GREETING_PORTS,
-    HTTP_PORTS,
-    SEVERITY_ORDER,
-    SEVERITY_WEIGHT,
-    TLS_PORTS,
-)
+from ntshield_redteam.findings_core import make_finding
+from ntshield_redteam.findings_data import EXPOSURE_RULES, SEVERITY_ORDER, SEVERITY_WEIGHT
 from ntshield_redteam.findings_http import analyze_http
 from ntshield_redteam.findings_tls import analyze_tls
 from ntshield_redteam.findings_web import analyze_paths, analyze_validation

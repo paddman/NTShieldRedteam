@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
@@ -38,9 +39,11 @@ if WEB_DIR.exists():
     app.mount("/console", StaticFiles(directory=WEB_DIR, html=True), name="console")
 
 
-def require_api_key(
-    x_api_key: str = Header(default=""), settings: Settings = Depends(get_settings)
-) -> None:
+SettingsDependency = Annotated[Settings, Depends(get_settings)]
+ApiKeyHeader = Annotated[str, Header()]
+
+
+def require_api_key(settings: SettingsDependency, x_api_key: ApiKeyHeader = "") -> None:
     if not hmac.compare_digest(x_api_key, settings.api_key):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid API key")
 
@@ -55,13 +58,21 @@ def get_scan_orchestrator() -> ScanOrchestrator:
     return ScanOrchestrator(get_settings())
 
 
+CampaignOrchestratorDependency = Annotated[
+    RedTeamOrchestrator, Depends(get_campaign_orchestrator)
+]
+ScanOrchestratorDependency = Annotated[ScanOrchestrator, Depends(get_scan_orchestrator)]
+TenantFilter = Annotated[str | None, Query(min_length=2, max_length=64)]
+ScanLimit = Annotated[int, Query(ge=1, le=200)]
+
+
 @app.get("/", include_in_schema=False)
 async def root() -> RedirectResponse:
     return RedirectResponse(url="/console/")
 
 
 @app.get("/health")
-async def health(settings: Settings = Depends(get_settings)) -> dict:
+async def health(settings: SettingsDependency) -> dict:
     return {
         "status": "ok",
         "version": __version__,
@@ -76,7 +87,7 @@ async def health(settings: Settings = Depends(get_settings)) -> dict:
 
 
 @app.get("/v1/safety", dependencies=[Depends(require_api_key)])
-async def safety(settings: Settings = Depends(get_settings)) -> dict:
+async def safety(settings: SettingsDependency) -> dict:
     return {
         "environment": settings.env,
         "kill_switch": settings.kill_switch_active(),
@@ -109,7 +120,7 @@ async def scenarios() -> list[dict]:
 )
 async def run_campaign(
     request: CampaignRequest,
-    orchestrator: RedTeamOrchestrator = Depends(get_campaign_orchestrator),
+    orchestrator: CampaignOrchestratorDependency,
 ) -> CampaignResult:
     return await orchestrator.run(request)
 
@@ -119,7 +130,7 @@ async def run_campaign(
     response_model=list[ScanProfileInfo],
     dependencies=[Depends(require_api_key)],
 )
-async def scan_profiles(settings: Settings = Depends(get_settings)) -> list[ScanProfileInfo]:
+async def scan_profiles(settings: SettingsDependency) -> list[ScanProfileInfo]:
     return list_scan_profiles(
         max_scan_level=settings.max_scan_level,
         enable_validation=settings.enable_validation,
@@ -134,7 +145,7 @@ async def scan_profiles(settings: Settings = Depends(get_settings)) -> list[Scan
 )
 async def plan_scan(
     request: ScanRequest,
-    orchestrator: ScanOrchestrator = Depends(get_scan_orchestrator),
+    orchestrator: ScanOrchestratorDependency,
 ) -> ScanPreview:
     return orchestrator.preview(request)
 
@@ -146,7 +157,7 @@ async def plan_scan(
 )
 async def run_scan(
     request: ScanRequest,
-    orchestrator: ScanOrchestrator = Depends(get_scan_orchestrator),
+    orchestrator: ScanOrchestratorDependency,
 ) -> ScanResult:
     return await orchestrator.run(request)
 
@@ -157,9 +168,9 @@ async def run_scan(
     dependencies=[Depends(require_api_key)],
 )
 async def list_scans(
-    tenant_id: str | None = Query(default=None, min_length=2, max_length=64),
-    limit: int = Query(default=50, ge=1, le=200),
-    orchestrator: ScanOrchestrator = Depends(get_scan_orchestrator),
+    orchestrator: ScanOrchestratorDependency,
+    tenant_id: TenantFilter = None,
+    limit: ScanLimit = 50,
 ) -> list[StoredScanSummary]:
     return await orchestrator.store.list_summaries(tenant_id=tenant_id, limit=limit)
 
@@ -171,7 +182,7 @@ async def list_scans(
 )
 async def get_scan(
     scan_id: str,
-    orchestrator: ScanOrchestrator = Depends(get_scan_orchestrator),
+    orchestrator: ScanOrchestratorDependency,
 ) -> ScanResult:
     result = await orchestrator.store.get(scan_id)
     if result is None:
@@ -185,6 +196,6 @@ async def get_scan(
     dependencies=[Depends(require_api_key)],
 )
 async def verify_audit(
-    orchestrator: ScanOrchestrator = Depends(get_scan_orchestrator),
+    orchestrator: ScanOrchestratorDependency,
 ) -> AuditVerification:
     return await orchestrator.audit.verify()

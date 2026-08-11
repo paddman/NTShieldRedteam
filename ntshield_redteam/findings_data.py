@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from ntshield_redteam.schemas import Severity
 
-
 SEVERITY_ORDER: dict[Severity, int] = {
     Severity.INFO: 0,
     Severity.LOW: 1,

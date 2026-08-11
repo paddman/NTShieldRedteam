@@ -6,7 +6,6 @@ from typing import Any
 
 import httpx
 
-
 SAFE_PATHS: tuple[str, ...] = (
     "/robots.txt",
     "/.well-known/security.txt",

@@ -9,7 +9,6 @@ from pathlib import Path
 from ntshield_redteam.config import Settings
 from ntshield_redteam.schemas import ScanResult, StoredScanSummary
 
-
 SCAN_ID_PATTERN = re.compile(r"^scan_[a-f0-9]{12}$")
 
 

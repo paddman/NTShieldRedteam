@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from hashlib import sha256
 from time import monotonic
-from typing import Sequence
 from uuid import uuid4
 
 from ntshield_redteam.audit import AuditLog
@@ -150,11 +151,9 @@ class ScanOrchestrator:
         self, request: ScanRequest
     ) -> tuple[ScanProfile, Sequence[int], ScanPlan]:
         profile = get_scan_profile(request.level)
-        ports: Sequence[int]
-        if request.ports is not None:
-            ports = tuple(request.ports)
-        else:
-            ports = profile.ports
+        ports: Sequence[int] = (
+            tuple(request.ports) if request.ports is not None else profile.ports
+        )
 
         max_concurrency = min(profile.max_concurrency, self.settings.scan_concurrency_cap)
         max_duration = min(
@@ -204,13 +203,11 @@ class ScanOrchestrator:
         )
 
     async def _persist_and_audit(self, result: ScanResult) -> None:
-        try:
+        # Scanning evidence has already been returned; persistence failure must not erase it.
+        with suppress(Exception):
             await self.store.save(result)
-        except Exception:
-            # Scanning evidence has already been returned; persistence failure must not erase it.
-            pass
 
-        try:
+        with suppress(Exception):
             await self.audit.append(
                 "scan_result",
                 {
@@ -230,8 +227,6 @@ class ScanOrchestrator:
                     "evidence_digest_sha256": result.evidence_digest_sha256,
                 },
             )
-        except Exception:
-            pass
 
 
 def _port_digest(ports: Sequence[int]) -> str:

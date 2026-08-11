@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+from collections.abc import Sequence
+from contextlib import suppress
 from time import monotonic
-from typing import Sequence
 
 from ntshield_redteam.scanner_types import DiscoveryResult
 
@@ -79,7 +80,5 @@ class DiscoveryMixin:
         finally:
             if writer is not None:
                 writer.close()
-                try:
+                with suppress(Exception):
                     await writer.wait_closed()
-                except Exception:
-                    pass

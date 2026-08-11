@@ -5,6 +5,7 @@ import fcntl
 import hmac
 import json
 import os
+from contextlib import suppress
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -55,10 +56,8 @@ class AuditLog:
                 handle.write(_canonical_json(record) + b"\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-                try:
+                with suppress(OSError):
                     os.chmod(self.path, 0o600)
-                except OSError:
-                    pass
                 return chain_hash
             finally:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)

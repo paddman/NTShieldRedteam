@@ -68,17 +68,16 @@ class SafeExecutor:
                 timeout=self.settings.http_timeout_seconds,
                 trust_env=False,
                 follow_redirects=False,
-            ) as client:
-                async with client.stream(
-                    "GET",
-                    url,
-                    headers={
-                        "User-Agent": "NTShield-RedTeam-Lab/0.2",
-                        "X-NTShield-Lab-Scenario": action.action_id,
-                        "Range": "bytes=0-0",
-                    },
-                ) as response:
-                    status_code = response.status_code
+            ) as client, client.stream(
+                "GET",
+                url,
+                headers={
+                    "User-Agent": "NTShield-RedTeam-Lab/0.2",
+                    "X-NTShield-Lab-Scenario": action.action_id,
+                    "Range": "bytes=0-0",
+                },
+            ) as response:
+                status_code = response.status_code
             return ExecutionResult(
                 status="executed",
                 action_id=action.action_id,

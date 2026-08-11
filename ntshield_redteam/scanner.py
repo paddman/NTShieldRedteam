@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from time import monotonic
-from typing import Sequence
 
 from ntshield_redteam.config import Settings
 from ntshield_redteam.findings import analyze_observation, deduplicate_findings
