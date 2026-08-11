@@ -1,10 +1,12 @@
-version: 1
+version: 2
 campaign: ntshield-demo
 safety:
   lab_only: true
   public_targets: deny
   arbitrary_shell: deny
-  approval_required_for: [medium, high]
+  exploit_payloads: deny
+  credential_attacks: deny
+  approval_required_for: [medium, high, critical]
 scenarios:
   - id: auth-failure-sim
     mitre: T1110
